@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Ocean Escape: Menuju Daratan</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background: #0077be;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            touch-action: none;
+        }
+        #gameCanvas {
+            display: block;
+            background: linear-gradient(to bottom, #1e90ff, #00008b);
+        }
+        #ui-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            padding: 20px;
+            color: white;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.5);
+        }
+        .status-bar {
+            background: rgba(0,0,0,0.3);
+            padding: 10px 20px;
+            border-radius: 20px;
+            pointer-events: auto;
+        }
+        #menu, #game-over {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(255, 255, 255, 0.95);
+            padding: 30px;
+            border-radius: 15px;
+            text-align: center;
+            color: #333;
+            pointer-events: auto;
+            min-width: 300px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.5);
+        }
+        .btn {
+            background: #ff4757;
+            color: white;
+            border: none;
+            padding: 12px 24px;
+            border-radius: 25px;
+            font-size: 1.2rem;
+            cursor: pointer;
+            margin-top: 15px;
+            transition: transform 0.2s;
+        }
+        .btn:active { transform: scale(0.95); }
+        .joystick-container {
+            position: absolute;
+            bottom: 40px;
+            left: 40px;
+            width: 100px;
+            height: 100px;
+            background: rgba(255,255,255,0.2);
+            border-radius: 50%;
+            display: none; /* Only show on touch */
+            pointer-events: auto;
+        }
+        .joystick-knob {
+            position: absolute;
+            top: 25px;
+            left: 25px;
+            width: 50px;
+            height: 50px;
+            background: rgba(255,255,255,0.5);
+            border-radius: 50%;
+        }
+    </style>
+</head>
+<body>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <div id="ui-overlay">
+        <div class="flex justify-between items-start">
+            <div class="status-bar">
+                <div class="text-xl font-bold">Energi: <span id="energy-val">100</span>%</div>
+                <div class="w-48 h-3 bg-gray-700 rounded-full mt-1 overflow-hidden">
+                    <div id="energy-bar" class="h-full bg-green-500" style="width: 100%"></div>
+                </div>
+            </div>
+            <div class="status-bar">
+                <div class="text-xl font-bold text-right">Jarak ke Daratan</div>
+                <div class="text-2xl text-yellow-400 font-mono text-right" id="distance-val">500m</div>
+            </div>
+        </div>
+
+        <div id="menu">
+            <h1 class="text-4xl font-bold text-blue-600 mb-2">Ocean Escape</h1>
+            <p class="mb-4">Berenanglah ke daratan! Makan ikan kecil untuk energi dan hindari Hiu Hitam yang lapar.</p>
+            <p class="text-sm text-gray-500 mb-6">Gunakan Panah/WASD atau Drag Layar untuk bergerak.</p>
+            <button class="btn" onclick="startGame()">Mulai Bertahan Hidup</button>
+        </div>
+
+        <div id="game-over" class="hidden">
+            <h1 id="game-over-title" class="text-4xl font-bold mb-2">GAME OVER</h1>
+            <p id="game-over-msg" class="mb-6">Anda dimangsa oleh hiu...</p>
+            <button class="btn" onclick="startGame()">Coba Lagi</button>
+        </div>
+
+        <div id="joystick" class="joystick-container">
+            <div id="knob" class="joystick-knob"></div>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const energyVal = document.getElementById('energy-val');
+        const energyBar = document.getElementById('energy-bar');
+        const distanceVal = document.getElementById('distance-val');
+        const menu = document.getElementById('menu');
+        const gameOverScreen = document.getElementById('game-over');
+        const joystick = document.getElementById('joystick');
+        const knob = document.getElementById('knob');
+
+        // State Game
+        let isRunning = false;
+        let score = 0;
+        let distanceToShore = 1000;
+        let energy = 100;
+        let player = { x: 0, y: 0, w: 60, h: 40, speed: 5 };
+        let sharks = [];
+        let foods = [];
+        let particles = [];
+        let bubbles = [];
+        let keys = {};
+        let touchData = { active: false, startX: 0, startY: 0, x: 0, y: 0 };
+
+        // Assets (SVG Strings)
+        const SHARK_SVG = `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 60"><path d="M90,30 C80,10 40,5 20,25 C10,30 0,35 5,45 C10,55 30,50 40,45 C50,55 80,50 90,30" fill="%232c3e50"/><path d="M40,20 L55,5 L60,15 Z" fill="%231a252f"/><path d="M75,22 A3,3 0 1,0 75,28 A3,3 0 1,0 75,22" fill="red"/><path d="M85,35 Q80,38 75,35" stroke="white" fill="none" stroke-width="1.5"/></svg>`;
+        const PLAYER_SVG = `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 60"><circle cx="70" cy="25" r="8" fill="%23ffdbac"/><path d="M20,25 L65,25 L65,35 L20,35 Z" fill="%230000ff"/><path d="M15,25 Q5,25 15,35" stroke="%23ffdbac" stroke-width="4" fill="none"/></svg>`;
+        const FOOD_SVG = `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 20"><path d="M0,10 Q10,0 30,10 Q10,20 0,10" fill="silver"/><circle cx="25" cy="8" r="2" fill="black"/></svg>`;
+
+        const sharkImg = new Image(); sharkImg.src = SHARK_SVG;
+        const playerImg = new Image(); playerImg.src = PLAYER_SVG;
+        const foodImg = new Image(); foodImg.src = FOOD_SVG;
+
+        // Inisialisasi
+        function resize() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            if (window.matchMedia("(pointer: coarse)").matches) {
+                joystick.style.display = 'block';
+            }
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        // Controls
+        window.addEventListener('keydown', e => keys[e.key] = true);
+        window.addEventListener('keyup', e => keys[e.key] = false);
+
+        canvas.addEventListener('touchstart', e => {
+            const touch = e.touches[0];
+            touchData.active = true;
+            touchData.startX = touch.clientX;
+            touchData.startY = touch.clientY;
+            e.preventDefault();
+        }, {passive: false});
+
+        canvas.addEventListener('touchmove', e => {
+            if (!touchData.active) return;
+            const touch = e.touches[0];
+            touchData.x = touch.clientX - touchData.startX;
+            touchData.y = touch.clientY - touchData.startY;
+            
+            // Visual joystick move
+            const dist = Math.min(Math.sqrt(touchData.x**2 + touchData.y**2), 40);
+            const angle = Math.atan2(touchData.y, touchData.x);
+            knob.style.transform = `translate(${Math.cos(angle)*dist}px, ${Math.sin(angle)*dist}px)`;
+            e.preventDefault();
+        }, {passive: false});
+
+        canvas.addEventListener('touchend', () => {
+            touchData.active = false;
+            touchData.x = 0;
+            touchData.y = 0;
+            knob.style.transform = `translate(0px, 0px)`;
+        });
+
+        function startGame() {
+            isRunning = true;
+            energy = 100;
+            distanceToShore = 1000;
+            sharks = [];
+            foods = [];
+            bubbles = [];
+            player.x = 100;
+            player.y = canvas.height / 2;
+            menu.classList.add('hidden');
+            gameOverScreen.classList.add('hidden');
+            requestAnimationFrame(gameLoop);
+        }
+
+        function createShark() {
+            if (Math.random() < 0.02 + (1000-distanceToShore)/5000) {
+                sharks.push({
+                    x: canvas.width + 100,
+                    y: Math.random() * (canvas.height - 60),
+                    w: 120 + Math.random() * 60,
+                    h: 70,
+                    speed: 4 + Math.random() * 6
+                });
+            }
+        }
+
+        function createFood() {
+            if (Math.random() < 0.03) {
+                foods.push({
+                    x: canvas.width + 50,
+                    y: Math.random() * (canvas.height - 20),
+                    w: 30,
+                    h: 15,
+                    speed: 3
+                });
+            }
+        }
+
+        function createBubble() {
+            if (Math.random() < 0.1) {
+                bubbles.push({
+                    x: Math.random() * canvas.width,
+                    y: canvas.height + 20,
+                    r: Math.random() * 5 + 2,
+                    speed: Math.random() * 2 + 1
+                });
+            }
+        }
+
+        function update() {
+            if (!isRunning) return;
+
+            // Update Player Position
+            if (keys['ArrowUp'] || keys['w']) player.y -= player.speed;
+            if (keys['ArrowDown'] || keys['s']) player.y += player.speed;
+            if (keys['ArrowLeft'] || keys['a']) player.x -= player.speed;
+            if (keys['ArrowRight'] || keys['d']) player.x += player.speed;
+
+            if (touchData.active) {
+                const angle = Math.atan2(touchData.y, touchData.x);
+                const dist = Math.min(Math.sqrt(touchData.x**2 + touchData.y**2), 50);
+                if (dist > 5) {
+                    player.x += Math.cos(angle) * player.speed;
+                    player.y += Math.sin(angle) * player.speed;
+                }
+            }
+
+            // Boundary check
+            player.x = Math.max(0, Math.min(canvas.width - player.w, player.x));
+            player.y = Math.max(0, Math.min(canvas.height - player.h, player.y));
+
+            // Logic Progression
+            distanceToShore -= 0.5;
+            energy -= 0.05;
+
+            if (energy <= 0) endGame("Kelelahan", "Anda kehabisan tenaga di tengah lautan...");
+            if (distanceToShore <= 0) endGame("Selamat!", "Anda berhasil mencapai daratan!", true);
+
+            // Update Objects
+            createShark();
+            createFood();
+            createBubble();
+
+            sharks.forEach((s, index) => {
+                s.x -= s.speed;
+                // Collision check (Shark)
+                if (player.x < s.x + s.w - 20 && player.x + player.w > s.x + 20 &&
+                    player.y < s.y + s.h - 20 && player.y + player.h > s.y + 20) {
+                    endGame("Dimangsa!", "Hiu lapar itu berhasil menangkapmu.");
+                }
+                if (s.x < -200) sharks.splice(index, 1);
+            });
+
+            foods.forEach((f, index) => {
+                f.x -= f.speed;
+                // Collision check (Food)
+                if (player.x < f.x + f.w && player.x + player.w > f.x &&
+                    player.y < f.y + f.h && player.y + player.h > f.y) {
+                    energy = Math.min(100, energy + 15);
+                    foods.splice(index, 1);
+                }
+                if (f.x < -100) foods.splice(index, 1);
+            });
+
+            bubbles.forEach((b, index) => {
+                b.y -= b.speed;
+                if (b.y < -50) bubbles.splice(index, 1);
+            });
+
+            // Update UI
+            energyVal.innerText = Math.floor(energy);
+            energyBar.style.width = energy + '%';
+            energyBar.className = `h-full ${energy > 50 ? 'bg-green-500' : (energy > 20 ? 'bg-yellow-500' : 'bg-red-500')}`;
+            distanceVal.innerText = Math.max(0, Math.floor(distanceToShore)) + 'm';
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // Background Bubbles
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.3)';
+            bubbles.forEach(b => {
+                ctx.beginPath();
+                ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+                ctx.fill();
+            });
+
+            // Draw Foods
+            foods.forEach(f => {
+                ctx.drawImage(foodImg, f.x, f.y, f.w, f.h);
+            });
+
+            // Draw Player
+            ctx.save();
+            ctx.drawImage(playerImg, player.x, player.y, player.w, player.h);
+            ctx.restore();
+
+            // Draw Sharks
+            sharks.forEach(s => {
+                ctx.save();
+                // Flip shark image as it comes from the right
+                ctx.translate(s.x + s.w, s.y);
+                ctx.scale(-1, 1);
+                ctx.drawImage(sharkImg, 0, 0, s.w, s.h);
+                ctx.restore();
+            });
+
+            // Ground appearing when close
+            if (distanceToShore < 100) {
+                ctx.fillStyle = '#f1c40f';
+                let groundX = (distanceToShore / 100) * canvas.width + (canvas.width * 0.8);
+                ctx.fillRect(groundX, 0, canvas.width, canvas.height);
+                ctx.fillStyle = '#2ecc71';
+                ctx.fillRect(groundX + 50, 0, canvas.width, canvas.height);
+            }
+        }
+
+        function endGame(title, msg, win = false) {
+            isRunning = false;
+            gameOverScreen.classList.remove('hidden');
+            document.getElementById('game-over-title').innerText = title;
+            document.getElementById('game-over-title').className = `text-4xl font-bold mb-2 ${win ? 'text-green-600' : 'text-red-600'}`;
+            document.getElementById('game-over-msg').innerText = msg;
+        }
+
+        function gameLoop() {
+            update();
+            draw();
+            if (isRunning) requestAnimationFrame(gameLoop);
+        }
+
+    </script>
+</body>
+</html>
